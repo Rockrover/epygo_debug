@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+import sys
+
+if __name__ == "__main__":
+    if "--private-master" in sys.argv:
+        from epygo_debug.runtime import private_master
+        private_master()
+    else:
+        from epygo_debug.window import main
+        main()

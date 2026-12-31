@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Observe actual message rates, adapting the joint stream only if absent."""
+import time
+
+import rospy
+from legged_controllers.msg import EpygoStandState
+from sensor_msgs.msg import JointState
+
+from epygo_debug.topics import CHANNELS, STAND, JOINTS
+
+NAMES = [leg + "_" + axis for leg in ("LF", "LH", "RF", "RH") for axis in ("HAA", "HFE", "KFE")]
+
+
+def joint_state(msg):
+    return JointState(header=msg.header, name=NAMES, position=msg.q, velocity=msg.dq, effort=msg.effort)
+
+
+def main():
+    rospy.init_node("epygo_debug_monitor", anonymous=True)
+    counts = dict.fromkeys(CHANNELS, 0)
+
+    def count(_, topic):
+        counts[topic] += 1
+
+    # Subscribing as AnyMsg avoids Python deserialization just to measure rates.
+    listeners = [rospy.Subscriber(t, rospy.AnyMsg, count, callback_args=t, queue_size=8) for t in counts]
+    pub = sub = None
+    last = counts.copy()
+    start = time.monotonic()
+    try:
+        while not rospy.is_shutdown():
+            graph = dict(rospy.get_master().getSystemState()[2][0])
+            missing = not (set(graph.get(JOINTS, [])) - {rospy.get_name()})
+            if missing and graph.get(STAND):
+                if not pub:
+                    pub = rospy.Publisher(JOINTS, JointState, queue_size=4, latch=True)
+                    sub = rospy.Subscriber(STAND, EpygoStandState, lambda msg, p=pub: p.publish(joint_state(msg)),
+                                           queue_size=4, tcp_nodelay=True)
+            elif pub:
+                sub.unregister()
+                pub.unregister()
+                pub = sub = None
+            time.sleep(1.)
+            now = time.monotonic()
+            current = counts.copy()
+            print("RATES", *(round((current[t] - last[t]) / (now - start), 1) for t in counts), flush=True)
+            start, last = now, current
+    except (OSError, rospy.ROSException):
+        # Lifetime of the private master may be shorter than that of the window.
+        return
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,3 @@
+<launch>
+  <node pkg="epygo_debug" name="epygo_debug" type="epygo_debug" output="screen" required="true"/>
+</launch>

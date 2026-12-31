@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>epygo_debug</name>
+  <version>0.1.0</version>
+  <description>Topic-based live observation, recording and isolated replay for EPYGO.</description>
+  <maintainer email="damien@localhost.localdomain">Damien</maintainer>
+  <license>BSD-3-Clause</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <exec_depend>python3-pyqt5</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <test_depend>python3-nose</test_depend>
+  <exec_depend>python3-pykdl</exec_depend>
+  <exec_depend>python3-rospkg</exec_depend>
+  <exec_depend>rospy</exec_depend>
+  <exec_depend>rosmaster</exec_depend>
+  <exec_depend>rosgraph_msgs</exec_depend>
+  <exec_depend>rosbag</exec_depend>
+  <exec_depend>rviz</exec_depend>
+  <exec_depend>genpy</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>legged_controllers</exec_depend>
+  <exec_depend>legged_epygo_description</exec_depend>
+</package>

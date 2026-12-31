@@ -1,0 +1,90 @@
+Panels:
+  - Class: rviz/Displays
+    Name: Displays
+    Property Tree Widget:
+      Splitter Ratio: 0.53
+Preferences:
+  PromptSaveOnExit: false
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz/Grid
+      Name: Ground (10 cm)
+      Enabled: true
+      Alpha: 0.42
+      Cell Size: 0.1
+      Color: 110; 140; 167
+      Line Style:
+        Line Width: 0.003
+        Value: Lines
+      Plane: XY
+      Plane Cell Count: 60
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Class: rviz/RobotModel
+      Name: EPYGO
+      Alpha: 1
+      Collision Enabled: false
+      Enabled: true
+      Robot Description: /epygo_debug/robot_description
+      TF Prefix: epygo_debug
+      Update Interval: 0
+      Visual Enabled: true
+      Value: true
+    - Class: rviz/MarkerArray
+      Name: Trails
+      Enabled: true
+      Marker Topic: /epygo_debug/trails
+      Queue Size: 2
+      Value: true
+    - Class: rviz/MarkerArray
+      Name: Reference
+      Enabled: false
+      Marker Topic: /epygo_debug/reference
+      Queue Size: 2
+      Value: false
+    - Class: rviz/MarkerArray
+      Name: Planned stance
+      Enabled: true
+      Marker Topic: /epygo_debug/planned_stance
+      Queue Size: 2
+      Value: true
+    - Class: rviz/MarkerArray
+      Name: WBC 5 N/cm
+      Enabled: true
+      Marker Topic: /epygo_debug/wbc_forces
+      Queue Size: 2
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 25; 34; 48
+    Default Light: true
+    Fixed Frame: epygo_debug/world
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz/MoveCamera
+    - Class: rviz/Select
+    - Class: rviz/FocusCamera
+    - Class: rviz/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz/Orbit
+      Distance: 1.56
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: -0.15
+      Name: Current View
+      Near Clip Distance: 0.01
+      Pitch: 0.26
+      Target Frame: epygo_debug/base
+      Value: Orbit (rviz)
+      Yaw: 1.08
+    Saved: ~
+Window Geometry:
+  Height: 740
+  Hide Left Dock: false
+  Hide Right Dock: true
+  Width: 1060

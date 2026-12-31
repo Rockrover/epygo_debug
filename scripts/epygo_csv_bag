@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Recover an observation-only bag from one historical EPYGO stand session."""
+
+import argparse
+import csv
+import math
+import os
+from pathlib import Path
+import tempfile
+
+import genpy
+import rosbag
+from geometry_msgs.msg import Point, Quaternion, Vector3
+from legged_controllers.msg import EpygoControlDebug
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import JointState
+
+
+CONTROL = "/epygo_debug/control"
+LEGS = ("LF", "LH", "RF", "RH")
+JOINTS = [f"{leg}_{axis}" for leg in LEGS for axis in ("HAA", "HFE", "KFE")]
+REFERENCES = ("q_des", "dq_des", "feedforward", "kp", "kd", "scale")
+
+
+def rows(path):
+    """Recover decimal stamps without losing the nanoseconds in trot_ticks.csv."""
+    with path.open(newline="") as stream:
+        for line, row in enumerate(csv.DictReader(stream), 2):
+            if not row.get("stamp") or None in row or None in row.values():
+                raise ValueError(f"{path.name} 第 {line} 行缺少时间戳或列数不匹配")
+            secs, _, fraction = row["stamp"].partition(".")
+            yield genpy.Time(int(secs), int(fraction.ljust(9, "0")[:9])), row
+
+
+def joint_array(row, field):
+    return [float(row[f"{joint}_{field}"]) for joint in JOINTS]
+
+
+def control_sample(row, stamp, tick):
+    control = EpygoControlDebug()
+    control.header.stamp = control.imu.header.stamp = stamp
+    control.header.frame_id = control.imu.header.frame_id = "base"
+    control.wbc_weight = float(row.get("wbc_weight", 0.))
+    for field in REFERENCES:
+        setattr(control, field, joint_array(row, field))
+    if tick and tick["valid"] == "1" and tick["policy_ready"] == "1":
+        # The log has already reordered foot forces to motor order. Keep
+        # planned_mode as the original OCS2 bitmask, including LH=2, RF=4.
+        control.planned_mode = int(tick["planned_mode"])
+        for field in ("mpc_q", "mpc_dq", "wbc_tau"):
+            setattr(control, field, joint_array(tick, field))
+        control.wbc_dq = [float(tick.get(f"{joint}_wbc_dq", math.nan)) for joint in JOINTS]
+        for solver in ("mpc", "wbc"):
+            force = [float(tick[f"{leg}_{solver}_f{xyz}"]) for leg in LEGS for xyz in "xyz"]
+            setattr(control, f"{solver}_force", force)
+        control.policy_valid = True
+    else:
+        # Match the live publisher so plots leave a gap when no policy is active.
+        for field in ("mpc_q", "mpc_dq", "wbc_dq", "wbc_tau", "mpc_force", "wbc_force"):
+            setattr(control, field, [math.nan] * 12)
+    return control
+
+
+def recover_imu_and_pose(control, tick):
+    imu = control.imu
+    if not tick or tick["valid"] != "1":
+        # The stand log does not contain the IMU. Mark unavailable fields per sensor_msgs/Imu.
+        imu.orientation.w = 1.
+        imu.orientation_covariance[0] = imu.angular_velocity_covariance[0] = imu.linear_acceleration_covariance[0] = -1.
+        return None
+    imu.orientation = Quaternion(*(float(tick[f"imu_q{i}"]) for i in "xyzw"))
+    imu.angular_velocity = Vector3(*(float(tick[f"w{i}"]) for i in "xyz"))
+    imu.linear_acceleration = Vector3(*(float(tick[f"a{i}"]) for i in "xyz"))
+    # Pre-policy and post-handover XY are zero-filled, not measurements.
+    if not control.policy_valid or "estimated_x" not in tick or "estimated_y" not in tick:
+        return None
+    position = [float(tick[f"estimated_{key}"]) for key in ("x", "y", "height")]
+    if not all(map(math.isfinite, position)):
+        return None
+    odom = Odometry()
+    odom.header.stamp = control.header.stamp
+    odom.header.frame_id, odom.child_frame_id = "odom", "base"
+    odom.pose.pose.position = Point(*position)
+    odom.pose.pose.orientation = imu.orientation
+    # Only the position estimate and body angular velocity were logged.
+    odom.twist.twist.linear = Vector3(math.nan, math.nan, math.nan)
+    odom.twist.twist.angular = imu.angular_velocity
+    return odom
+
+
+def convert(source, output):
+    source, output = Path(source), Path(output)
+    if not source.is_dir() and source.name not in ("stand.csv", "trot_ticks.csv"):
+        raise ValueError("请选择实验目录、stand.csv 或 trot_ticks.csv")
+    if not source.exists():
+        raise FileNotFoundError(source)
+    if output.exists():
+        raise FileExistsError(f"目标文件已存在，未覆盖 {output}")
+    directory = source if source.is_dir() else source.parent
+    ticks = directory / "trot_ticks.csv"
+    tick_rows = rows(ticks) if ticks.is_file() else iter(())
+    tick = next(tick_rows, None)
+    count = poses = 0
+    # Publish only a complete, newly created file. Never truncate an existing log.
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        target = Path(tmp) / "replay.bag"
+        with rosbag.Bag(str(target), "w") as bag:
+            for stamp, row in rows(directory / "stand.csv"):
+                # Both loggers use the same control time. stand.csv rounded to
+                # double seconds, so tolerate sub-microsecond rounding only.
+                ns = stamp.to_nsec()
+                while tick and tick[0].to_nsec() < ns - 500:
+                    tick = next(tick_rows, None)
+                match = tick if tick and abs(tick[0].to_nsec() - ns) <= 500 else None
+                if match:
+                    stamp = match[0]
+                sample = match[1] if match else None
+                control = control_sample(row, stamp, sample)
+                pose = recover_imu_and_pose(control, sample)
+                if pose is not None:
+                    bag.write("/odom", pose, stamp)
+                    poses += 1
+                joints = JointState(header=control.header, name=JOINTS, position=joint_array(row, "q"),
+                                    velocity=joint_array(row, "dq"), effort=joint_array(row, "effort"))
+                bag.write("/joint_states", joints, stamp)
+                bag.write(CONTROL, control, stamp)
+                count += 1
+        if not count:
+            raise ValueError("stand.csv 没有状态数据")
+        os.link(target, output)
+    return count, poses
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="将 EPYGO 实验目录转换为仅含观测数据的离线回放包。")
+    parser.add_argument("input", help="实验目录或该目录下的 stand.csv、trot_ticks.csv")
+    parser.add_argument("output", help="新的 .bag 文件路径")
+    args = parser.parse_args()
+    try:
+        frames, poses = convert(args.input, args.output)
+    except (OSError, ValueError, KeyError, csv.Error, rosbag.ROSBagException) as error:
+        parser.exit(1, f"转换失败，{error}\n")
+    print(f"已转换 {frames} 帧关节和控制器状态，{poses} 帧里程计。")

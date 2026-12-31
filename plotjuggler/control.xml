@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root>
+  <tabbed_widget name="Main Window" parent="main_window">
+    <Tab tab_name="支撑与足力" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="计划支撑掩码 · LF 8, RF 4, LH 2, RH 1">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/planned_mode" color="#087f8c"/>
+            </plot>
+          </DockArea>
+          <DockArea name="MPC · 竖直力 [N] · LF, LH, RF, RH">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/mpc_force[2]" color="#087f8c"/>
+              <curve name="/epygo_debug/control/mpc_force[5]" color="#cf6640"/>
+              <curve name="/epygo_debug/control/mpc_force[8]" color="#465dc5"/>
+              <curve name="/epygo_debug/control/mpc_force[11]" color="#a13e80"/>
+            </plot>
+          </DockArea>
+          <DockArea name="WBC · 竖直力 [N] · LF, LH, RF, RH">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/wbc_force[2]" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_force[5]" color="#cf6640"/>
+              <curve name="/epygo_debug/control/wbc_force[8]" color="#465dc5"/>
+              <curve name="/epygo_debug/control/wbc_force[11]" color="#a13e80"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="控制状态" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="WBC 接管与策略有效标志">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/wbc_weight" color="#087f8c"/>
+              <curve name="/epygo_debug/control/policy_valid" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="IMU · 角速度 [rad/s]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/imu/angular_velocity/x" color="#087f8c"/>
+              <curve name="/epygo_debug/control/imu/angular_velocity/y" color="#cf6640"/>
+              <curve name="/epygo_debug/control/imu/angular_velocity/z" color="#465dc5"/>
+            </plot>
+          </DockArea>
+          <DockArea name="IMU · 比力 [m/s²]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/imu/linear_acceleration/x" color="#087f8c"/>
+              <curve name="/epygo_debug/control/imu/linear_acceleration/y" color="#cf6640"/>
+              <curve name="/epygo_debug/control/imu/linear_acceleration/z" color="#465dc5"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="LF · WBC" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="HAA · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LF_HAA/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[0]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="HFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LF_HFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[1]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="KFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LF_KFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[2]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="LH · WBC" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="HAA · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LH_HAA/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[3]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="HFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LH_HFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[4]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="KFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/LH_KFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[5]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="RF · WBC" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="HAA · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RF_HAA/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[6]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="HFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RF_HFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[7]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="KFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RF_KFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[8]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="RH · WBC" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="HAA · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RH_HAA/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[9]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="HFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RH_HFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[10]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+          <DockArea name="KFE · 反馈与 WBC 求解力矩 [N·m]">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/joint_states/RH_KFE/effort" color="#087f8c"/>
+              <curve name="/epygo_debug/control/wbc_tau[11]" color="#cf6640"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <Tab tab_name="力矩缩放" containers="1">
+      <Container>
+        <DockSplitter count="3" sizes="250;250;250" orientation="-">
+          <DockArea name="HAA · LF, LH, RF, RH">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/scale[0]" color="#087f8c"/>
+              <curve name="/epygo_debug/control/scale[3]" color="#cf6640"/>
+              <curve name="/epygo_debug/control/scale[6]" color="#465dc5"/>
+              <curve name="/epygo_debug/control/scale[9]" color="#a13e80"/>
+            </plot>
+          </DockArea>
+          <DockArea name="HFE · LF, LH, RF, RH">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/scale[1]" color="#087f8c"/>
+              <curve name="/epygo_debug/control/scale[4]" color="#cf6640"/>
+              <curve name="/epygo_debug/control/scale[7]" color="#465dc5"/>
+              <curve name="/epygo_debug/control/scale[10]" color="#a13e80"/>
+            </plot>
+          </DockArea>
+          <DockArea name="KFE · LF, LH, RF, RH">
+            <plot mode="TimeSeries" flip_x="false" style="Lines" flip_y="false">
+              <range right="5" left="0" top="1" bottom="0"/>
+              <limitY/>
+              <curve name="/epygo_debug/control/scale[2]" color="#087f8c"/>
+              <curve name="/epygo_debug/control/scale[5]" color="#cf6640"/>
+              <curve name="/epygo_debug/control/scale[8]" color="#465dc5"/>
+              <curve name="/epygo_debug/control/scale[11]" color="#a13e80"/>
+            </plot>
+          </DockArea>
+        </DockSplitter>
+      </Container>
+    </Tab>
+    <currentTabIndex index="0"/>
+  </tabbed_widget>
+  <use_relative_time_offset enabled="1"/>
+  <Plugins>
+    <plugin ID="ROS Topic Subscriber">
+      <use_header_stamp value="true"/>
+      <discard_large_arrays value="true"/>
+      <max_array_size value="100"/>
+      <selected_topics value="/joint_states;/odom;/epygo_debug/control"/>
+    </plugin>
+  </Plugins>
+  <previouslyLoaded_Streamer name="ROS Topic Subscriber"/>
+</root>

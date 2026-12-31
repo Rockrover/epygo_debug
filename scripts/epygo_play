@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Play observation topics on a private ROS master, controlled over stdin."""
+import argparse
+import heapq
+import math
+import os
+import select
+import sys
+import time
+from urllib.parse import urlsplit
+
+import rosbag
+import rospy
+from rosgraph_msgs.msg import Clock
+
+from epygo_debug.topics import CHANNELS as OBSERVATIONS, JOINTS
+
+
+def private_master(uri):
+    try:
+        port = urlsplit(uri).port
+        return (port not in (None, 0, 11311) and uri.rstrip("/") == f"http://127.0.0.1:{port}"
+                and os.environ.get("ROS_MASTER_URI", "").rstrip("/") == uri.rstrip("/"))
+    except ValueError:
+        return False
+
+
+def after(index, stamp):
+    """Find the first record strictly later than stamp without reading payloads."""
+    lo, hi = 0, len(index)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if index[mid].time.to_nsec() <= stamp:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+class Timeline:
+    def __init__(self, bag):
+        # Noetic read_messages(start_time=...) scans the preceding entries
+        # and cannot find the last sample per topic before a seek. Reuse the
+        # bag's existing connection indexes, keeping message bodies on disk.
+        self.bag = bag
+        connections = [c for c in bag._get_connections() if OBSERVATIONS.get(c.topic) == c.datatype]
+        self.streams = [(c.topic, index) for c, index in zip(connections, bag._get_indexes(connections)) if index]
+        if not self.streams:
+            raise ValueError("录包中没有可回放的观测话题")
+        # Start at the first robot pose when possible, including the newest
+        # auxiliary observations that arrived while waiting for the robot.
+        poses = [idx for topic, idx in self.streams if topic == JOINTS]
+        self.start = min(idx[0].time.to_nsec() for idx in poses or [i for _, i in self.streams])
+        self.end = max(idx[-1].time.to_nsec() for _, idx in self.streams)
+        self.pending = []
+
+    def seek(self, stamp):
+        self.pending.clear()
+        latest = {}
+        for stream, (topic, index) in enumerate(self.streams):
+            i = after(index, stamp)
+            if i:
+                record = index[i - 1]
+                if topic not in latest or record.time >= latest[topic].time:
+                    latest[topic] = record
+            if i < len(index):
+                heapq.heappush(self.pending, (index[i].time.to_nsec(), stream, i))
+        return sorted(latest.values(), key=lambda item: item.time)
+
+    def until(self, stamp):
+        while self.pending and self.pending[0][0] <= stamp:
+            _, stream, i = heapq.heappop(self.pending)
+            index = self.streams[stream][1]
+            if i + 1 < len(index):
+                heapq.heappush(self.pending, (index[i + 1].time.to_nsec(), stream, i + 1))
+            yield index[i]
+
+    def read(self, entry):
+        return self.bag._read_message(entry.position)
+
+
+class Player:
+    def __init__(self, timeline):
+        self.timeline = timeline
+        self.publishers = {}
+        # The topic picker opens while playback is paused, before the estimator
+        # has emitted its first odometry. Advertise the bag's schema immediately.
+        for topic, index in timeline.streams:
+            if topic not in self.publishers:
+                _, message, _ = timeline.read(index[0])
+                self.publishers[topic] = rospy.Publisher(topic, type(message), queue_size=100, latch=True)
+        self.clock = rospy.Publisher("/clock", Clock, queue_size=1, latch=True)
+        self.rate = 1.
+        self.playing = False
+        self.show(timeline.start, seek=True)
+
+    def show(self, stamp, seek=False):
+        self.stamp = stamp
+        self.clock.publish(Clock(rospy.Time(*divmod(stamp, 10**9))))
+        records = self.timeline.seek(stamp) if seek else self.timeline.until(stamp)
+        for record in records:
+            topic, msg, _ = self.timeline.read(record)
+            if OBSERVATIONS.get(topic) != msg._type:
+                raise ValueError("录包索引与消息类型不一致")
+            self.publishers[topic].publish(msg)
+
+    def command(self, line):
+        if line == "play":
+            if self.stamp == self.timeline.end:
+                self.show(self.timeline.start, seek=True)
+            self.playing = True
+        elif line == "pause":
+            self.playing = False
+        else:
+            op, _, arg = line.partition(" ")
+            value = float(arg)
+            if not math.isfinite(value):
+                raise ValueError(line)
+            if op == "seek":
+                target = self.timeline.start + round(value * 1e9)
+                self.show(max(self.timeline.start, min(target, self.timeline.end)), seek=True)
+            elif op == "rate" and value > 0:
+                self.rate = value
+            else:
+                raise ValueError(line)
+
+    def run(self):
+        previous = time.monotonic()
+        next_status = 0.
+        buffer = b""
+        while not rospy.is_shutdown():
+            now = time.monotonic()
+            if self.playing:
+                target = self.stamp + round((now - previous) * self.rate * 1e9)
+                self.show(min(target, self.timeline.end))
+                if self.stamp == self.timeline.end:
+                    self.playing = False
+                    next_status = 0.
+            previous = now
+            if now >= next_status:
+                pos = (self.stamp - self.timeline.start) / 1e9
+                duration = (self.timeline.end - self.timeline.start) / 1e9
+                print(f"STATUS {pos:.6f} {duration:.6f} {int(self.playing)}", flush=True)
+                next_status = now + .25
+            if select.select([sys.stdin], [], [], .005 if self.playing else .1)[0]:
+                data = os.read(sys.stdin.fileno(), 4096)
+                if not data:
+                    return
+                buffer += data
+                while b"\n" in buffer:
+                    raw, buffer = buffer.split(b"\n", 1)
+                    line = raw.decode("ascii").strip()
+                    if line == "quit":
+                        return
+                    self.command(line)
+                previous = time.monotonic()
+                next_status = 0.
+
+
+def main():
+    parser = argparse.ArgumentParser(description="在独立 ROS master 上回放 EPYGO 观测数据")
+    parser.add_argument("bag")
+    parser.add_argument("--master-uri", required=True)
+    args = parser.parse_args()
+    if not private_master(args.master_uri):
+        parser.error("需要与 ROS_MASTER_URI 一致的本机独立回放端口")
+    with rosbag.Bag(args.bag, "r") as bag:
+        timeline = Timeline(bag)
+        rospy.init_node("epygo_play", argv=[sys.argv[0]], anonymous=True)
+        Player(timeline).run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        sys.exit(f"回放失败，{exc}")

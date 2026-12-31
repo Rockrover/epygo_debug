@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Read EPYGO observation topics and render a private, latched TF tree for RViz."""
+
+from collections import deque
+import math
+from pathlib import Path
+import time
+import xml.etree.ElementTree as ET
+
+import PyKDL as kdl
+import rospkg
+import rospy
+import xacro
+from geometry_msgs.msg import Point, Quaternion, TransformStamped, Vector3
+from legged_controllers.msg import EpygoControlDebug
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import JointState
+from std_msgs.msg import ColorRGBA, String
+from tf2_msgs.msg import TFMessage
+from visualization_msgs.msg import Marker, MarkerArray
+
+from epygo_debug.topics import CONTROL, JOINTS, ODOM
+
+PREFIX = "epygo_debug/"
+WORLD = PREFIX + "world"
+LEGS = ("LF", "LH", "RF", "RH")
+SUPPORT_BITS = (8, 2, 4, 1)  # OCS2 bit order LF RF LH RH, arrays in motor order LF LH RF RH.
+NAMES = tuple(f"{leg}_{axis}" for leg in LEGS for axis in ("HAA", "HFE", "KFE"))
+TRAILS = ("base",) + tuple(f"{leg}_FOOT" for leg in LEGS)
+COLORS = ((1., .77, .24), (.18, .91, .78), (.38, .7, 1.), (1., .43, .49), (.84, .56, 1.))
+
+
+def description():
+    path = rospy.get_param("~urdf_file", "")
+    if path:
+        return Path(path).read_text()
+    for param in ("/legged_robot_description", "/robot_description"):
+        model = rospy.get_param(param, "")
+        if model:
+            return model
+    package = Path(rospkg.RosPack().get_path("legged_epygo_description"))
+    return xacro.process_file(str(package / "urdf/robot.xacro"), mappings={"sim": "false"}).toxml()
+
+
+def xyz(node, key):
+    return [float(x) for x in node.get(key, "0 0 0").split()] if node is not None else [0., 0., 0.]
+
+
+def origin_of(node):
+    origin = node.find("origin")
+    return kdl.Frame(kdl.Rotation.RPY(*xyz(origin, "rpy")), kdl.Vector(*xyz(origin, "xyz")))
+
+
+def marker(name, kind):
+    msg = Marker(ns=name, type=kind)
+    msg.header.frame_id = WORLD
+    msg.pose.orientation.w = 1.
+    return msg
+
+
+def clear():
+    msg = marker("clear", Marker.SPHERE)
+    msg.action = Marker.DELETEALL
+    return MarkerArray([msg])
+
+
+class Model:
+    def __init__(self, xml):
+        root = ET.fromstring(xml)
+        # The EPYGO xacro emits absolute mesh paths. RViz's resource loader expects URIs.
+        for mesh in root.iter("mesh"):
+            name = mesh.get("filename", "")
+            if name.startswith("/"):
+                mesh.set("filename", "file://" + name)
+        # RViz falls back to solid red on meshes without a material.
+        for visual in root.findall("link[@name='base']/visual"):
+            if visual.find("material") is None:
+                paint = ET.SubElement(visual, "material", name="debug_body")
+                ET.SubElement(paint, "color", rgba="0.8 0.89 0.95 1")
+        self.xml = ET.tostring(root, encoding="unicode")
+        children = {}
+        for joint in root.findall("joint"):
+            pose = origin_of(joint)
+            parent, child = (joint.find(key).get("link") for key in ("parent", "child"))
+            axis = None
+            if joint.get("type") != "fixed":
+                axis = kdl.Vector(*xyz(joint.find("axis"), "xyz"))
+            children.setdefault(parent, []).append((parent, child, joint.get("name"), pose, axis))
+        self.links = []
+
+        def visit(link):
+            for edge in children.get(link, ()):
+                self.links.append(edge)
+                visit(edge[1])
+
+        visit("base")
+        if {name for _, _, name, _, axis in self.links if axis is not None} != set(NAMES):
+            raise ValueError("模型与 EPYGO 十二轴关节名称不匹配")
+        self.radius = float(root.find("link[@name='LF_FOOT']/visual/geometry/sphere").get("radius"))
+        # Reference and feedback share the measured base. Do not draw the exact
+        # same torso mesh twice. The translucent layer shows just the moving links.
+        self.visuals = []
+        for link in root.findall("link"):
+            name = link.get("name")
+            if name in ("base", "base_imu"):
+                continue
+            for index, visual in enumerate(link.findall("visual")):
+                mesh = visual.find("geometry/mesh")
+                if mesh is not None:
+                    item = marker(name, Marker.MESH_RESOURCE)
+                    item.mesh_resource = mesh.get("filename")
+                    item.scale = Vector3(*map(float, mesh.get("scale", "1 1 1").split()))
+                elif visual.find("geometry/sphere") is not None:
+                    item = marker(name, Marker.SPHERE)
+                    item.scale = Vector3(*([2. * self.radius] * 3))
+                else:
+                    continue
+                item.id = index
+                item.color = ColorRGBA(.15, .84, 1., .35)
+                self.visuals.append((name, origin_of(visual), item))
+
+    def frames(self, q):
+        frames = {"base": kdl.Frame()}
+        for parent, child, name, pose, axis in self.links:
+            link = frames[parent] * pose
+            if axis is not None:
+                link.M = link.M * kdl.Rotation.Rot(axis, q[name])
+            frames[child] = link
+        return frames
+
+    def reference(self, base, control, q):
+        if control is None or (not control.policy_valid and not any(control.kp)):
+            return clear()
+        target = control.mpc_q if control.policy_valid else control.q_des
+        desired = {name: target[i] if control.policy_valid or control.kp[i] else q[name]
+                   for i, name in enumerate(NAMES)}
+        if not all(math.isfinite(v) for v in desired.values()):
+            return clear()
+        frames = self.frames(desired)
+        result = MarkerArray()
+        for name, offset, item in self.visuals:
+            pose = base * frames[name] * offset
+            item.pose.position = Point(*pose.p)
+            item.pose.orientation = Quaternion(*pose.M.GetQuaternion())
+            result.markers.append(item)
+        return result
+
+
+def rotation(q):
+    values = (q.x, q.y, q.z, q.w)
+    norm = math.hypot(*values)
+    if norm and math.isfinite(norm):
+        return kdl.Rotation.Quaternion(*(v / norm for v in values))
+    return None
+
+
+def base_pose(stamp, odom, control, frames, radius):
+    # Use message time, including pauses and backward seeks. Outside the
+    # estimator's active interval, keep XY fixed and show the FK height only.
+    if odom is not None and abs((stamp - odom.header.stamp).to_sec()) <= .1:
+        pose = odom.pose.pose
+        p = pose.position
+        attitude = rotation(pose.orientation)
+        if attitude is not None and all(map(math.isfinite, (p.x, p.y, p.z))):
+            return kdl.Frame(attitude, kdl.Vector(p.x, p.y, p.z)), ODOM
+    p = odom.pose.pose.position if odom is not None and odom.header.stamp <= stamp else Point()
+    if not math.isfinite(p.x) or not math.isfinite(p.y):
+        p = Point()
+    attitude = None
+    if control is not None and control.imu.orientation_covariance[0] >= 0.:
+        attitude = rotation(control.imu.orientation)
+    source = "IMU + FK" if attitude is not None else "水平固定，FK 高度"
+    if attitude is None:
+        attitude = kdl.Rotation.Identity()
+    height = radius - min((attitude * frames[foot].p).z() for foot in TRAILS[1:])
+    return kdl.Frame(attitude, kdl.Vector(p.x, p.y, height)), source
+
+
+def support_and_force(frames, base, control):
+    if control is None or not control.policy_valid:
+        return clear(), clear()
+    support, forces = MarkerArray(), MarkerArray()
+    for i, (leg, bit) in enumerate(zip(LEGS, SUPPORT_BITS)):
+        p = base * frames[leg + "_FOOT"].p
+        ring = marker(leg, Marker.LINE_STRIP)
+        ring.color = ColorRGBA(.36, 1., .46, .95)
+        ring.scale.x = .006
+        if control.planned_mode & bit:
+            ring.points = [Point(p.x() + .05 * math.cos(j * math.pi / 16),
+                                 p.y() + .05 * math.sin(j * math.pi / 16), .004) for j in range(33)]
+        else:
+            ring.action = Marker.DELETE
+        support.markers.append(ring)
+        arrow = marker(leg, Marker.ARROW)
+        arrow.color = ColorRGBA(.12, .88, 1., .9)
+        arrow.scale = Vector3(.012, .03, .04)
+        # WBC solves for forces in world axes. One 10 cm grid cell represents 50 N.
+        force = control.wbc_force[3 * i:3 * i + 3]
+        if all(map(math.isfinite, force)) and math.hypot(*force) > 1e-6:
+            arrow.points = [Point(*p), Point(*(p + kdl.Vector(*force) * .002))]
+        else:
+            arrow.action = Marker.DELETE
+        forces.markers.append(arrow)
+    return support, forces
+
+
+def transform(stamp, parent, child, pose):
+    msg = TransformStamped()
+    msg.header.stamp, msg.header.frame_id = stamp, PREFIX + parent
+    msg.child_frame_id = PREFIX + child
+    msg.transform.translation = Vector3(*pose.p)
+    msg.transform.rotation = Quaternion(*pose.M.GetQuaternion())
+    return msg
+
+
+def matching_control(stamp, control, clock):
+    # Both streams are nominally 100 Hz. Accept transport skew up to three
+    # samples, but never overlay a future controller frame after rewinding.
+    if control is not None and control.header.stamp <= clock and abs((stamp - control.header.stamp).to_sec()) <= .03:
+        return control
+    return None
+
+
+class Trails:
+    def __init__(self):
+        self.points = [deque(maxlen=80) for _ in TRAILS]
+        self.last = None
+
+    def update(self, stamp, frames, base):
+        result = MarkerArray()
+        for name, history, color in zip(TRAILS, self.points, COLORS):
+            if self.last is not None:
+                if stamp < self.last or (stamp - self.last).to_sec() > .5:
+                    history.clear()
+                elif stamp == self.last:
+                    history.pop()
+            point = Point(*(base * frames[name].p))
+            if name == "base":
+                point.z = .006  # Show the XY track on the grid instead of inside the torso.
+            history.append(point)
+            path = marker(name, Marker.LINE_STRIP)
+            path.scale.x = .006
+            path.color = ColorRGBA(*color, .95)
+            path.points = list(history) if len(history) > 1 else [history[0], history[0]]
+            result.markers.append(path)
+        heading = marker("heading", Marker.ARROW)
+        heading.scale = Vector3(.012, .035, .045)
+        heading.color = ColorRGBA(*COLORS[0], .95)
+        heading.points = [Point(base.p.x() + r * base.M[0, 0], base.p.y() + r * base.M[1, 0], .006)
+                          for r in (.21, .43)]
+        result.markers.append(heading)
+        self.last = stamp
+        return result
+
+
+def main():
+    rospy.init_node("epygo_viz", anonymous=True)
+    model = Model(description())
+    rospy.set_param("/epygo_debug/robot_description", model.xml)
+    # Full snapshots are latched so that an RViz opened during pause has every frame.
+    tf_pub = rospy.Publisher("/epygo_debug/tf", TFMessage, queue_size=1, latch=True)
+    paths = rospy.Publisher("/epygo_debug/trails", MarkerArray, queue_size=1, latch=True)
+    reference = rospy.Publisher("/epygo_debug/reference", MarkerArray, queue_size=1, latch=True)
+    stance = rospy.Publisher("/epygo_debug/planned_stance", MarkerArray, queue_size=1, latch=True)
+    wbc = rospy.Publisher("/epygo_debug/wbc_forces", MarkerArray, queue_size=1, latch=True)
+    sources = rospy.Publisher("/epygo_debug/sources", String, queue_size=1, latch=True)
+    latest = {}
+    trails = Trails()
+    previous, tf_stamp, source = (None, None, None), None, None
+    last_clock, next_refresh = None, 0.
+
+    def receive(msg, topic):
+        latest[topic] = msg
+
+    for topic, typ in ((JOINTS, JointState), (ODOM, Odometry), (CONTROL, EpygoControlDebug)):
+        rospy.Subscriber(topic, typ, receive, callback_args=topic, queue_size=1)
+    print("VIZ_READY", flush=True)
+    while not rospy.is_shutdown():
+        # Wall time keeps the observer responsive when /clock is paused.
+        time.sleep(.025)
+        data = latest.copy()
+        sample, odom = data.get(JOINTS), data.get(ODOM)
+        if sample is None:
+            continue
+        # RViz clears its TF cache asynchronously on a backward clock jump.
+        # Refresh the latched display at 2 Hz while paused, without adding
+        # samples to the trail or publishing anything on the robot's TF tree.
+        now, clock = time.monotonic(), rospy.Time.now()
+        if clock != last_clock:
+            last_clock, next_refresh = clock, now + .5
+        stamp = sample.header.stamp
+        control = matching_control(stamp, data.get(CONTROL), clock)
+        if sample is previous[0] and odom is previous[1] and control is previous[2] and now < next_refresh:
+            continue
+        next_refresh = now + .5
+        q = dict(zip(sample.name, sample.position))
+        if any(name not in q or not math.isfinite(q[name]) for name in NAMES):
+            continue
+        frames = model.frames(q)
+        base, pose_source = base_pose(stamp, odom, control, frames, model.radius)
+        # An odometry snapshot may arrive after a paused joint sample. TF2 drops
+        # identical timestamps, so give the corrected display frame a unique time.
+        if previous[0] is not None and stamp == previous[0].header.stamp:
+            tf_stamp += rospy.Duration(nsecs=1)
+        else:
+            tf_stamp = stamp
+        previous = sample, odom, control
+        if source != pose_source:
+            source = pose_source
+            sources.publish(String(JOINTS + " · " + source))
+        tree = [transform(tf_stamp, "world", "base", base)]
+        tree.extend(transform(tf_stamp, "base", name, frame) for name, frame in frames.items() if name != "base")
+        tf_pub.publish(TFMessage(tree))
+        paths.publish(trails.update(stamp, frames, base))
+        reference.publish(model.reference(base, control, q))
+        rings, arrows = support_and_force(frames, base, control)
+        stance.publish(rings)
+        wbc.publish(arrows)
+
+
+if __name__ == "__main__":
+    main()
